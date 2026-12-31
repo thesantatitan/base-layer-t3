@@ -210,12 +210,13 @@ it.effect.each(["read", "decode"] as const)(
 
 it.effect.each([
   { headSelector: "octocat:feature/fix", source: undefined, sourceProject: "octocat/t3code" },
-])("creates a fork MR from $sourceProject into the current project", (testCase) =>
+])("creates a fork MR from $sourceProject into the origin project", (testCase) =>
   Effect.gen(function* () {
     const requests: ReadonlyArray<string>[] = [];
     const host = TestSourceControlHost.layer({
       process: {
         run: (input) => {
+          assert.strictEqual(input.env?.GITLAB_REPO, "https://gitlab.com/team/t3code.git");
           requests.push(input.args);
           if (input.args[1] === "projects/:fullpath") {
             return Effect.succeed(processOutput(JSON.stringify({ id: 100, path: "t3code" })));
@@ -267,6 +268,15 @@ it.effect.each([
     );
     const created = yield* provider.createChangeRequest({
       cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("gitlab"),
+          name: "GitLab",
+          baseUrl: "https://gitlab.com",
+        },
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/team/t3code.git",
+      },
       baseRefName: "main",
       headSelector: testCase.headSelector,
       ...(testCase.source ? { source: testCase.source } : {}),

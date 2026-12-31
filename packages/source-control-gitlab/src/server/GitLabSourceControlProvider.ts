@@ -3,6 +3,7 @@ import {
   SourceControlProviderError,
   type ChangeRequest,
 } from "@t3tools/contracts/sourceControl";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/cloneUrl";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -40,6 +41,16 @@ const decodeLinkSubject = Schema.decodeUnknownEffect(
 const decodeProject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number, path_with_namespace: Schema.String })),
 );
+
+// glab's implicit default prefers upstream. Use the origin from the registry's checkout
+// context while retaining glab's fallback for checkouts without origin.
+function checkoutRepository(
+  context: SourceControlProvider.SourceControlProviderContext | undefined,
+) {
+  return context?.remoteName === "origin"
+    ? withoutRemoteUrlCredentials(context.remoteUrl)
+    : undefined;
+}
 
 function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRequest {
   return {
@@ -317,6 +328,7 @@ export const make = Effect.gen(function* () {
         return gitlab
           .listMergeRequests({
             cwd: input.cwd,
+            checkoutRepository: checkoutRepository(input.context),
             headSelector: input.headSelector,
             ...(source ? { source } : {}),
             state: input.state,
@@ -343,34 +355,40 @@ export const make = Effect.gen(function* () {
       },
     ),
     getChangeRequest: Effect.fn("GitLabSourceControlProvider.getChangeRequest")(function (input) {
-      return gitlab.getMergeRequest(input).pipe(
-        Effect.map(toChangeRequest),
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("gitlab"),
-              operation: "getChangeRequest",
-              command: error.command,
-              cwd: input.cwd,
-              reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                input.reference,
-              ),
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      );
+      return gitlab
+        .getMergeRequest({ ...input, checkoutRepository: checkoutRepository(input.context) })
+        .pipe(
+          Effect.map(toChangeRequest),
+          Effect.mapError(
+            (error) =>
+              new SourceControlProviderError({
+                provider: SourceControlProviderKind.make("gitlab"),
+                operation: "getChangeRequest",
+                command: error.command,
+                cwd: input.cwd,
+                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                  input.reference,
+                ),
+                detail: error.detail,
+                cause: error,
+              }),
+          ),
+        );
     }),
-    // `createChangeRequest` posts to the project glab resolves `:fullpath` to: GITLAB_REPO, else
-    // glab's pick among the checkout's remotes, which prefers upstream over origin.
     createsChangeRequestsIn: Effect.fn("GitLabSourceControlProvider.createsChangeRequestsIn")(
-      function* ({ cwd, repository }) {
+      function* ({ cwd, context, repository }) {
         if (repository === null) return true;
         const readProject = (project: string) =>
-          gitlab.execute({ cwd, args: ["api", `projects/${project}`] }).pipe(
-            Effect.flatMap((result) => decodeProject(result.stdout.trim())),
-            Effect.option,
-          );
+          gitlab
+            .execute({
+              cwd,
+              checkoutRepository: checkoutRepository(context),
+              args: ["api", `projects/${project}`],
+            })
+            .pipe(
+              Effect.flatMap((result) => decodeProject(result.stdout.trim())),
+              Effect.option,
+            );
         const target = yield* readProject(":fullpath");
         if (Option.isNone(target)) return true;
         if (target.value.path_with_namespace.toLowerCase() === repository.toLowerCase()) {
@@ -389,6 +407,7 @@ export const make = Effect.gen(function* () {
           .createMergeRequest({
             cwd: input.cwd,
             baseBranch: input.baseRefName,
+            checkoutRepository: checkoutRepository(input.context),
             headSelector: input.headSelector,
             ...(source ? { source } : {}),
             ...(input.target ? { target: input.target } : {}),
@@ -466,38 +485,42 @@ export const make = Effect.gen(function* () {
     }),
     publishHost,
     getDefaultBranch: Effect.fn("GitLabSourceControlProvider.getDefaultBranch")(function (input) {
-      return gitlab.getDefaultBranch(input).pipe(
-        Effect.mapError(
-          (error) =>
-            new SourceControlProviderError({
-              provider: SourceControlProviderKind.make("gitlab"),
-              operation: "getDefaultBranch",
-              command: error.command,
-              cwd: input.cwd,
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      );
-    }),
-    checkoutChangeRequest: Effect.fn("GitLabSourceControlProvider.checkoutChangeRequest")(
-      function (input) {
-        return gitlab.checkoutMergeRequest(input).pipe(
+      return gitlab
+        .getDefaultBranch({ ...input, checkoutRepository: checkoutRepository(input.context) })
+        .pipe(
           Effect.mapError(
             (error) =>
               new SourceControlProviderError({
                 provider: SourceControlProviderKind.make("gitlab"),
-                operation: "checkoutChangeRequest",
+                operation: "getDefaultBranch",
                 command: error.command,
                 cwd: input.cwd,
-                reference: SourceControlProvider.transportSafeSourceControlErrorValue(
-                  input.reference,
-                ),
                 detail: error.detail,
                 cause: error,
               }),
           ),
         );
+    }),
+    checkoutChangeRequest: Effect.fn("GitLabSourceControlProvider.checkoutChangeRequest")(
+      function (input) {
+        return gitlab
+          .checkoutMergeRequest({ ...input, checkoutRepository: checkoutRepository(input.context) })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new SourceControlProviderError({
+                  provider: SourceControlProviderKind.make("gitlab"),
+                  operation: "checkoutChangeRequest",
+                  command: error.command,
+                  cwd: input.cwd,
+                  reference: SourceControlProvider.transportSafeSourceControlErrorValue(
+                    input.reference,
+                  ),
+                  detail: error.detail,
+                  cause: error,
+                }),
+            ),
+          );
       },
     ),
   });

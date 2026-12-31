@@ -15,7 +15,7 @@ describe("selectGitHubBaseRepository", () => {
   const select = (input: { remotes: string; resolved?: string }) =>
     selectGitHubBaseRepository({ resolved: "", host: "github.com", ...input });
 
-  it("picks the repository gh reads without a prompt", () => {
+  it("prefers origin and honors an explicit GitHub default", () => {
     assert.deepStrictEqual(select({ remotes: remotes(["fork", "git@github.com:me/web.git"]) }), {
       owner: "me",
       name: "web",
@@ -24,7 +24,7 @@ describe("selectGitHubBaseRepository", () => {
       ["origin", "git@github.com:me/web.git"],
       ["upstream", "https://github.com/Acme/Web.git"],
     );
-    assert.deepStrictEqual(select({ remotes: fork }), { owner: "acme", name: "web" });
+    assert.deepStrictEqual(select({ remotes: fork }), { owner: "me", name: "web" });
     assert.deepStrictEqual(select({ remotes: fork, resolved: "remote.origin.gh-resolved base" }), {
       owner: "me",
       name: "web",
@@ -41,11 +41,34 @@ describe("selectGitHubBaseRepository", () => {
     assert.deepStrictEqual(
       select({
         remotes: remotes(
-          ["origin", "git@github.com:me/web.git"],
+          ["Origin", "git@github.com:me/web.git"],
           ["Upstream", "git@github.com:acme/web.git"],
         ),
       }),
+      { owner: "me", name: "web" },
+    );
+  });
+
+  it("falls back to upstream when origin is absent", () => {
+    assert.deepStrictEqual(
+      select({ remotes: remotes(["upstream", "git@github.com:acme/web.git"]) }),
       { owner: "acme", name: "web" },
+    );
+  });
+
+  it("prefers origin among remotes on the GitHub host", () => {
+    assert.deepStrictEqual(
+      resolveGitHubRepository({
+        remotes: remotes(
+          ["origin", "git@github.com:me/web.git"],
+          ["upstream", "git@github.com:acme/web.git"],
+          ["mirror", "git@gitlab.com:acme/web.git"],
+        ),
+        resolved: "",
+        hostHint: undefined,
+        defaultHost: "github.com",
+      }).locator,
+      { host: "github.com", owner: "me", name: "web" },
     );
   });
 });
