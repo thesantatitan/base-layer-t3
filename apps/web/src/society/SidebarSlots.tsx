@@ -5,6 +5,7 @@
 
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { societyAgentLabel } from "@t3tools/client-runtime/society-agent-label";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   NotificationKind,
@@ -29,6 +30,7 @@ import {
 import { useState } from "react";
 
 import { CollapsibleSectionHeader } from "~/components/ui/collapsible-section-header";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { buildThreadRouteParams } from "~/threadRoutes";
@@ -455,21 +457,26 @@ export function SocietyBottomDrawers({ className }: { readonly className?: strin
               : undefined;
             return (
               <li key={agent.id} className="group flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => openThread(agent.t3_thread_id)}
-                  className={cn(SIDEBAR_ROW_CLASS, "min-w-0 flex-1")}
+                <SharedTooltipTrigger
+                  label={agent.address}
+                  render={
+                    <button
+                      type="button"
+                      onClick={() => openThread(agent.t3_thread_id)}
+                      className={cn(SIDEBAR_ROW_CLASS, "min-w-0 flex-1")}
+                    />
+                  }
                 >
                   <BotIcon aria-hidden className="size-4 shrink-0" />
                   <span className="min-w-0 flex-1 truncate text-left font-mono">
-                    {agent.address}
+                    {societyAgentLabel(agent.address, project?.slug)}
                   </span>
                   {project ? (
                     <Badge variant="outline" size="sm" className="shrink-0">
                       {project.slug}
                     </Badge>
                   ) : null}
-                </button>
+                </SharedTooltipTrigger>
                 <button
                   type="button"
                   aria-label={gt`Stop`}
