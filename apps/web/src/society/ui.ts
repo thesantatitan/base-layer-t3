@@ -25,5 +25,16 @@ export {
   DialogPanel,
   DialogClose,
 } from "~/components/ui/dialog";
+export {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "~/components/ui/menu";
+export { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 export { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "~/components/ui/collapsible";
 export { cn } from "~/lib/utils";

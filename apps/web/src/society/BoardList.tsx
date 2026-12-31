@@ -1,24 +1,20 @@
 /**
- * The mobile-first list of the Board: the same urgency order as the canvas, grouped into what
- * needs attention, what is moving, what is in review, what is next and what rests. Each row can
- * start, plan, edit and finish its to-do without opening a chat.
+ * The List arrangement of the Board: the exact same urgency order as the spatial canvas, rendered
+ * as clean structured table rows with optional "By project" collapsible grouping (design 5.3).
  */
 
-import { isLivePhase, type OrderedTodo } from "@t3tools/society/layout";
-import type { FeedEntry, SocietyProject, Todo, TodoPhase } from "@t3tools/society/protocol";
-import { T, useGT } from "gt-react";
 import {
-  CheckIcon,
-  ExternalLinkIcon,
-  MessageSquareIcon,
-  PlayIcon,
-  PlusIcon,
-  SearchIcon,
-} from "lucide-react";
-import type { ReactNode } from "react";
+  formatCompactRelativeTime,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
+import { groupByProject, isLivePhase, type OrderedTodo } from "@t3tools/society/layout";
+import type { FeedEntry, SocietyProject, Todo } from "@t3tools/society/protocol";
+import { T, useGT, useMessages } from "gt-react";
+import { ChevronRightIcon, ExternalLinkIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 
-import { DoneDrawer } from "./DoneDrawer";
-import { PhaseMark, PhaseWord, phaseTone } from "./TodoBox";
+import { useNowMinute } from "~/hooks/useNowMinute";
+import { PhaseMark, PhaseWord, phaseEdgeClass } from "./TodoBox";
+import { latestFeedLine } from "./TodoFeed";
 import {
   Badge,
   Button,
@@ -26,29 +22,13 @@ import {
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
-  Input,
-  ScrollArea,
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
   cn,
 } from "./ui";
-
-type ListSection = "attention" | "progress" | "review" | "upnext" | "resting";
-
-function sectionOf(phase: TodoPhase): ListSection {
-  switch (phase) {
-    case "needs":
-    case "failed":
-      return "attention";
-    case "working":
-    case "handed":
-      return "progress";
-    case "review":
-      return "review";
-    case "open":
-      return "upnext";
-    default:
-      return "resting";
-  }
-}
 
 export interface PrLink {
   readonly url: string;
@@ -64,302 +44,414 @@ export interface BoardListProps {
   readonly prOf: (todo: Todo) => PrLink | null;
   readonly feeds: Readonly<Record<string, readonly FeedEntry[]>>;
   readonly errors: Readonly<Record<string, string>>;
-  readonly query: string;
-  readonly onQueryChange: (value: string) => void;
-  readonly projectFilter: string;
-  readonly onProjectFilterChange: (value: string) => void;
-  readonly onAddTodo: () => void;
-  readonly onOpenTodo: (id: string) => void;
+  readonly selectedId: string | null;
+  readonly grouped: boolean;
+  readonly collapsedGroups: readonly string[];
+  readonly onToggleGroup: (key: string) => void;
+  readonly onAddTodoInProject: (projectId: string | null) => void;
+  readonly onSelect: (id: string) => void;
   readonly onStart: (id: string) => void;
+  readonly onStartAgain: (id: string) => void;
   readonly onPlan: (id: string) => void;
   readonly onDone: (id: string) => void;
   readonly onOpenChat: (id: string) => void;
-  readonly onEdit: (id: string) => void;
-  readonly done: readonly Todo[];
-  readonly doneTotal: number;
-  readonly doneOpen: boolean;
-  readonly onDoneOpenChange: (open: boolean) => void;
-  readonly onReopen: (id: string) => void;
+  readonly onAssign: (id: string, projectId: string | null) => void;
+  readonly onAskMaster: (id: string) => void;
+  readonly onContextMenu: (id: string, x: number, y: number) => void;
 }
 
-function FilterPill(props: {
-  readonly active: boolean;
-  readonly hue?: string | undefined;
-  readonly onClick: () => void;
-  readonly children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={props.active}
-      onClick={props.onClick}
-      className={cn(
-        "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-3xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        props.active
-          ? "border-primary bg-primary/10 text-foreground"
-          : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {props.hue ? (
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full"
-          style={{ background: props.hue }}
-        />
-      ) : null}
-      {props.children}
-    </button>
-  );
+function RowTime({ item }: { readonly item: OrderedTodo }) {
+  const nowMinute = useNowMinute();
+  const m = useMessages();
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const { todo, phase } = item;
+  if (isLivePhase(phase) && todo.started_at) {
+    return <>{formatCompactRelativeTime(todo.started_at, m, nowMs)}</>;
+  }
+  return <>{formatRelativeTimeLabel(todo.touched_at, m, nowMs)}</>;
 }
 
 function ListRow(props: {
   readonly item: OrderedTodo;
+  readonly grouped: boolean;
+  readonly selected: boolean;
+  readonly projects: readonly SocietyProject[];
   readonly projectName: string | null;
   readonly hue: string | undefined;
+  readonly hueOf: (projectId: string | null) => string | undefined;
   readonly who: string | null;
   readonly pr: PrLink | null;
-  readonly latest: FeedEntry | undefined;
+  readonly latestLine: string | null;
   readonly error: string | null;
-  readonly onOpenTodo: (id: string) => void;
+  readonly onSelect: (id: string) => void;
   readonly onStart: (id: string) => void;
+  readonly onStartAgain: (id: string) => void;
   readonly onPlan: (id: string) => void;
   readonly onDone: (id: string) => void;
   readonly onOpenChat: (id: string) => void;
-  readonly onEdit: (id: string) => void;
+  readonly onAssign: (id: string, projectId: string | null) => void;
+  readonly onAskMaster: (id: string) => void;
+  readonly onContextMenu: (id: string, x: number, y: number) => void;
 }) {
   const gt = useGT();
   const { todo, phase } = props.item;
   const id = todo.id;
   const live = isLivePhase(phase);
+  const unassigned = todo.t3_project_id === null;
+  const hasPlan = Boolean(todo.plan_agent_id);
+
   return (
-    <li
+    <tr
+      data-board-row={id}
+      tabIndex={0}
+      aria-selected={props.selected}
+      onFocus={() => props.onSelect(id)}
+      onClick={(event) => {
+        if ((event.target as Element).closest("button, a")) return;
+        props.onSelect(id);
+      }}
+      onDoubleClick={(event) => {
+        if ((event.target as Element).closest("button, a")) return;
+        if (live || (phase === "handed" && todo.handed_to)) props.onOpenChat(id);
+        else props.onPlan(id);
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        props.onSelect(id);
+        props.onContextMenu(id, event.clientX, event.clientY);
+      }}
       className={cn(
-        "flex flex-col gap-1.5 rounded-lg border bg-card p-2.5",
-        phase === "needs"
-          ? "border-warning/60"
-          : phase === "failed"
-            ? "border-destructive/60"
-            : "border-border",
+        "group border-b border-border/75 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        props.selected && "bg-accent/65",
       )}
     >
-      <div className="flex items-start gap-2">
-        <button
-          type="button"
-          onClick={() => props.onOpenTodo(id)}
-          className="flex min-w-0 flex-1 items-start gap-1.5 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      <td className="w-36 whitespace-nowrap px-2.5 py-2 align-top">
+        <span
+          className={cn(
+            "inline-flex items-center gap-1.5 ps-2 text-xs",
+            phaseEdgeClass(phase),
+            phase === "needs"
+              ? "font-semibold text-warning-foreground"
+              : phase === "failed"
+                ? "font-semibold text-destructive"
+                : "text-muted-foreground",
+          )}
         >
-          <PhaseMark phase={phase} className="mt-1" />
-          <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-5 text-foreground">
-            {todo.title}
-          </span>
-        </button>
-        <Badge variant={phaseTone(phase)} size="sm" className="shrink-0">
+          <PhaseMark phase={phase} />
           <PhaseWord phase={phase} />
-        </Badge>
-      </div>
-      {live && props.latest ? (
-        <p className="line-clamp-2 text-3xs text-muted-foreground">
-          {props.latest.kind === "you"
-            ? gt`You: ${{ text: props.latest.text }}`
-            : props.latest.text}
-        </p>
-      ) : todo.body.trim().length > 0 ? (
-        <p className="line-clamp-2 text-3xs text-muted-foreground">{todo.body}</p>
-      ) : null}
-      {props.error ? (
-        <p role="alert" className="line-clamp-1 text-3xs text-destructive">
-          {props.error}
-        </p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-1.5 text-3xs text-muted-foreground">
-        <span className="inline-flex min-w-0 items-center gap-1">
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full"
-            style={{ background: props.hue ?? "var(--muted-foreground)" }}
-          />
-          <span className="truncate">{props.projectName ?? <T>Unassigned</T>}</span>
         </span>
-        {props.who ? <span className="truncate font-mono">{props.who}</span> : null}
-        {props.pr ? (
-          <a
-            href={props.pr.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <ExternalLinkIcon aria-hidden className="size-3" />
-            {props.pr.short}
-          </a>
-        ) : null}
-        <span className="grow" />
-        {phase === "open" ? (
-          <>
-            <Button size="micro" variant="outline" onClick={() => props.onPlan(id)}>
-              <MessageSquareIcon aria-hidden />
+      </td>
+      <td className="min-w-48 px-2.5 py-2 align-top">
+        <div className="min-w-0">
+          <div className="text-sm font-medium leading-4.5 text-foreground">{todo.title}</div>
+          {live && props.latestLine ? (
+            <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{props.latestLine}</p>
+          ) : null}
+          {props.error ? (
+            <p role="alert" className="mt-0.5 line-clamp-1 text-xs text-destructive">
+              {props.error}
+            </p>
+          ) : null}
+        </div>
+      </td>
+      {!props.grouped ? (
+        <td className="whitespace-nowrap px-2.5 py-2 align-top text-xs text-foreground">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden
+              className="size-1.5 shrink-0 rounded-full"
+              style={{ background: props.hue ?? "var(--muted-foreground)" }}
+            />
+            <span className={cn(!props.projectName && "text-muted-foreground")}>
+              {props.projectName ?? <T>Unassigned</T>}
+            </span>
+          </span>
+        </td>
+      ) : null}
+      <td className="hidden whitespace-nowrap px-2.5 py-2 align-top text-2xs text-muted-foreground lg:table-cell">
+        <div className="flex items-center gap-1.5">
+          {props.who ? <span className="max-w-52 truncate font-mono">{props.who}</span> : null}
+          {props.pr ? (
+            <a
+              href={props.pr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-success-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            >
+              <ExternalLinkIcon aria-hidden className="size-3" />
+              {props.pr.short}
+            </a>
+          ) : null}
+        </div>
+      </td>
+      <td className="hidden whitespace-nowrap px-2.5 py-2 align-top text-xs tabular-nums text-muted-foreground xl:table-cell">
+        <RowTime item={props.item} />
+      </td>
+      <td className="whitespace-nowrap px-2.5 py-1.5 text-end align-top">
+        <div className="inline-flex items-center justify-end gap-1">
+          {phase === "open" && unassigned ? (
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button size="micro" variant="outline">
+                    <T>Assign</T>
+                  </Button>
+                }
+              />
+              <MenuPopup align="end" side="bottom" width="content">
+                {props.projects.map((project) => (
+                  <MenuItem
+                    key={project.t3_project_id}
+                    onClick={() => props.onAssign(id, project.t3_project_id)}
+                  >
+                    <span
+                      aria-hidden
+                      className="size-2 shrink-0 rounded-full"
+                      style={{ background: props.hueOf(project.t3_project_id) }}
+                    />
+                    <span className="truncate">{project.name}</span>
+                  </MenuItem>
+                ))}
+                {props.projects.length > 0 ? <MenuSeparator /> : null}
+                <MenuItem onClick={() => props.onAssign(id, null)}>
+                  <T>No project</T>
+                </MenuItem>
+                <MenuItem onClick={() => props.onAskMaster(id)}>
+                  <T>Ask the master to choose</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          {phase === "open" || hasPlan ? (
+            <Button size="micro" variant="outline" data-act="plan" onClick={() => props.onPlan(id)}>
+              {hasPlan ? <span aria-hidden className="size-1.5 rounded-full bg-primary" /> : null}
               <T>Plan</T>
             </Button>
-            <Button size="micro" variant="ghost" onClick={() => props.onEdit(id)}>
-              <T>Edit</T>
-            </Button>
-            <Button size="micro" variant="default" onClick={() => props.onStart(id)}>
-              <PlayIcon aria-hidden />
+          ) : null}
+          {phase === "open" ? (
+            <Button
+              size="micro"
+              variant="outline"
+              data-act="start"
+              onClick={() => props.onStart(id)}
+            >
               <T>Start</T>
             </Button>
-          </>
-        ) : (
-          <>
-            <Button size="micro" variant="outline" onClick={() => props.onOpenChat(id)}>
-              <ExternalLinkIcon aria-hidden />
+          ) : phase === "settled" || phase === "deleted" ? (
+            <>
+              <Button
+                size="micro"
+                variant="outline"
+                data-act="done"
+                onClick={() => props.onDone(id)}
+              >
+                <T>Mark done</T>
+              </Button>
+              <Button
+                size="micro"
+                variant="outline"
+                data-act="start"
+                onClick={() => props.onStartAgain(id)}
+              >
+                <T>Start again</T>
+              </Button>
+            </>
+          ) : live || (phase === "handed" && todo.handed_to) ? (
+            <Button
+              size="micro"
+              variant="outline"
+              data-act="chat"
+              onClick={() => props.onOpenChat(id)}
+            >
               <T>Open</T>
             </Button>
-            <Button size="micro" variant="outline" onClick={() => props.onPlan(id)}>
-              <MessageSquareIcon aria-hidden />
-              <T>Plan</T>
-            </Button>
-            <Button size="micro" variant="ghost" onClick={() => props.onEdit(id)}>
-              <T>Edit</T>
-            </Button>
-          </>
-        )}
-        <Button size="micro" variant="ghost" onClick={() => props.onDone(id)}>
-          <CheckIcon aria-hidden />
-          <T>Mark done</T>
-        </Button>
-      </div>
-    </li>
+          ) : null}
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={gt`More actions`}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              props.onContextMenu(id, rect.right, rect.bottom + 4);
+            }}
+          >
+            <MoreHorizontalIcon aria-hidden />
+          </Button>
+        </div>
+      </td>
+    </tr>
   );
 }
 
 export function BoardList(props: BoardListProps) {
   const gt = useGT();
-  const sections: ReadonlyArray<{ readonly id: ListSection; readonly label: string }> = [
-    { id: "attention", label: gt`Needs attention` },
-    { id: "progress", label: gt`In progress` },
-    { id: "review", label: gt`In review` },
-    { id: "upnext", label: gt`Up next` },
-    { id: "resting", label: gt`Resting` },
-  ];
-  const grouped = new Map<ListSection, OrderedTodo[]>();
-  for (const item of props.items) {
-    const section = sectionOf(item.phase);
-    const list = grouped.get(section);
-    if (list) list.push(item);
-    else grouped.set(section, [item]);
+  if (props.items.length === 0) {
+    return (
+      <div className="flex h-full min-h-0 flex-1 items-center justify-center pt-14">
+        <Empty size="compact">
+          <EmptyHeader>
+            <EmptyTitle>
+              <T>No matching to-dos</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>Try a different search term or add a new to-do.</T>
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      </div>
+    );
   }
 
+  const renderRow = (item: OrderedTodo) => (
+    <ListRow
+      key={item.todo.id}
+      item={item}
+      grouped={props.grouped}
+      selected={props.selectedId === item.todo.id}
+      projects={props.projects}
+      projectName={
+        item.todo.t3_project_id
+          ? (props.projectNameById.get(item.todo.t3_project_id) ?? null)
+          : null
+      }
+      hue={props.hueOf(item.todo.t3_project_id)}
+      hueOf={props.hueOf}
+      who={props.whoOf(item.todo)}
+      pr={props.prOf(item.todo)}
+      latestLine={latestFeedLine(props.feeds[item.todo.id])}
+      error={props.errors[item.todo.id] ?? null}
+      onSelect={props.onSelect}
+      onStart={props.onStart}
+      onStartAgain={props.onStartAgain}
+      onPlan={props.onPlan}
+      onDone={props.onDone}
+      onOpenChat={props.onOpenChat}
+      onAssign={props.onAssign}
+      onAskMaster={props.onAskMaster}
+      onContextMenu={props.onContextMenu}
+    />
+  );
+
+  const groups = props.grouped ? groupByProject(props.items) : null;
+  const colSpan = props.grouped ? 5 : 6;
+
   return (
-    <div className="flex h-full min-h-0">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border px-3 py-2">
-          <div className="flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-input bg-background px-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring">
-              <SearchIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-              <Input
-                unstyled
-                size="sm"
-                type="search"
-                value={props.query}
-                placeholder={gt`Find a to-do`}
-                aria-label={gt`Find a to-do`}
-                className="min-w-0 flex-1"
-                onChange={(event) => props.onQueryChange(event.target.value)}
-              />
-            </div>
-            <Button size="sm" variant="default" onClick={props.onAddTodo}>
-              <PlusIcon aria-hidden />
-              <T>New to-do</T>
-            </Button>
-          </div>
-          <div className="flex flex-wrap items-center gap-1">
-            <FilterPill
-              active={props.projectFilter === "all"}
-              onClick={() => props.onProjectFilterChange("all")}
+    <div className="h-full min-h-0 flex-1 overflow-auto px-3 pt-14 pb-8">
+      <table
+        aria-label={gt`To-dos, most urgent first`}
+        className="w-full border-collapse text-left"
+      >
+        <thead>
+          <tr className="border-b border-border text-2xs font-medium text-muted-foreground">
+            <th
+              scope="col"
+              className="sticky top-0 z-10 whitespace-nowrap bg-background px-2.5 py-1.5 font-medium"
             >
-              <T>All</T>
-            </FilterPill>
-            {props.projects.map((project) => (
-              <FilterPill
-                key={project.t3_project_id}
-                active={props.projectFilter === project.t3_project_id}
-                hue={props.hueOf(project.t3_project_id)}
-                onClick={() => props.onProjectFilterChange(project.t3_project_id)}
+              <T>State</T>
+            </th>
+            <th
+              scope="col"
+              className="sticky top-0 z-10 whitespace-nowrap bg-background px-2.5 py-1.5 font-medium"
+            >
+              <T>To-do</T>
+            </th>
+            {!props.grouped ? (
+              <th
+                scope="col"
+                className="sticky top-0 z-10 whitespace-nowrap bg-background px-2.5 py-1.5 font-medium"
               >
-                {project.name}
-              </FilterPill>
-            ))}
-            <FilterPill
-              active={props.projectFilter === "none"}
-              onClick={() => props.onProjectFilterChange("none")}
+                <T>Project</T>
+              </th>
+            ) : null}
+            <th
+              scope="col"
+              className="sticky top-0 z-10 hidden whitespace-nowrap bg-background px-2.5 py-1.5 font-medium lg:table-cell"
             >
-              <T>No project</T>
-            </FilterPill>
-          </div>
-        </div>
-        <ScrollArea className="min-h-0 flex-1">
-          {props.items.length === 0 ? (
-            <Empty size="compact">
-              <EmptyHeader>
-                <EmptyTitle>
-                  <T>No to-dos yet</T>
-                </EmptyTitle>
-                <EmptyDescription>
-                  <T>Add one and it waits here until you start it.</T>
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <div className="flex flex-col gap-4 p-3">
-              {sections.map((section) => {
-                const list = grouped.get(section.id);
-                if (!list || list.length === 0) return null;
-                return (
-                  <section key={section.id} className="flex flex-col gap-1.5">
-                    <h2 className="flex items-center gap-1.5 px-0.5 text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      <span>{section.label}</span>
-                      <Badge variant="secondary" size="sm">
-                        {list.length}
-                      </Badge>
-                    </h2>
-                    <ul className="flex flex-col gap-1.5">
-                      {list.map((item) => (
-                        <ListRow
-                          key={item.todo.id}
-                          item={item}
-                          projectName={
-                            item.todo.t3_project_id
-                              ? (props.projectNameById.get(item.todo.t3_project_id) ?? null)
-                              : null
-                          }
-                          hue={props.hueOf(item.todo.t3_project_id)}
-                          who={props.whoOf(item.todo)}
-                          pr={props.prOf(item.todo)}
-                          latest={props.feeds[item.todo.id]?.at(-1)}
-                          error={props.errors[item.todo.id] ?? null}
-                          onOpenTodo={props.onOpenTodo}
-                          onStart={props.onStart}
-                          onPlan={props.onPlan}
-                          onDone={props.onDone}
-                          onOpenChat={props.onOpenChat}
-                          onEdit={props.onEdit}
+              <T>Agent</T>
+            </th>
+            <th
+              scope="col"
+              className="sticky top-0 z-10 hidden whitespace-nowrap bg-background px-2.5 py-1.5 font-medium xl:table-cell"
+            >
+              <T>Last touched</T>
+            </th>
+            <th
+              scope="col"
+              className="sticky top-0 z-10 whitespace-nowrap bg-background px-2.5 py-1.5"
+            >
+              <span className="sr-only">
+                <T>Action</T>
+              </span>
+            </th>
+          </tr>
+        </thead>
+        {groups ? (
+          groups.map((group) => {
+            const collapsed = props.collapsedGroups.includes(group.key);
+            const name = group.projectId
+              ? (props.projectNameById.get(group.projectId) ?? gt`Project`)
+              : gt`No project`;
+            const hue = props.hueOf(group.projectId);
+            return (
+              <tbody key={group.key}>
+                <tr className="border-b border-border/80">
+                  <th colSpan={colSpan} scope="rowgroup" className="px-1 pt-3.5 pb-1.5 font-normal">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed}
+                        onClick={() => props.onToggleGroup(group.key)}
+                        className="inline-flex h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <ChevronRightIcon
+                          aria-hidden
+                          className={cn(
+                            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                            !collapsed && "rotate-90",
+                          )}
                         />
-                      ))}
-                    </ul>
-                  </section>
-                );
-              })}
-            </div>
-          )}
-        </ScrollArea>
-      </div>
-      <DoneDrawer
-        open={props.doneOpen}
-        onOpenChange={props.onDoneOpenChange}
-        todos={props.done}
-        doneTotal={props.doneTotal}
-        projects={props.projects}
-        onReopen={props.onReopen}
-      />
+                        <span
+                          aria-hidden
+                          className="size-1.5 shrink-0 rounded-full"
+                          style={{ background: hue ?? "var(--muted-foreground)" }}
+                        />
+                        <span className="truncate">{name}</span>
+                        <span className="font-normal tabular-nums text-muted-foreground">
+                          {group.items.length}
+                        </span>
+                      </button>
+                      {group.needs > 0 ? (
+                        <Badge variant="warning" size="sm">
+                          {group.needs === 1
+                            ? gt`1 needs you`
+                            : gt`${{ count: group.needs }} need you`}
+                        </Badge>
+                      ) : null}
+                      {group.failed > 0 ? (
+                        <Badge variant="error" size="sm">
+                          {gt`${{ count: group.failed }} failed`}
+                        </Badge>
+                      ) : null}
+                      <span className="flex-1" />
+                      <Button
+                        size="icon-micro"
+                        variant="ghost-muted"
+                        aria-label={gt`Add a to-do to ${{ name }}`}
+                        onClick={() => props.onAddTodoInProject(group.projectId)}
+                      >
+                        <PlusIcon aria-hidden />
+                      </Button>
+                    </div>
+                  </th>
+                </tr>
+                {!collapsed ? group.items.map(renderRow) : null}
+              </tbody>
+            );
+          })
+        ) : (
+          <tbody>{props.items.map(renderRow)}</tbody>
+        )}
+      </table>
     </div>
   );
 }
