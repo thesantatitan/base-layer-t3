@@ -55,6 +55,7 @@ export function ThreadDetailsCard({
   handle,
   contentKey,
   onContextMenu,
+  belowCard,
   children,
 }: {
   threadRef: ScopedThreadRef;
@@ -63,6 +64,8 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  /** Optional sibling card stacked directly below the details card (e.g. project specialists). */
+  belowCard?: ReactNode;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
@@ -103,6 +106,7 @@ export function ThreadDetailsCard({
     panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
+  const [stackElement, setStackElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
   // height is measured once it renders.
@@ -136,14 +140,21 @@ export function ThreadDetailsCard({
         measureDetailsCard?.({
           threadRef: { environmentId, threadId },
           width: cardWidth,
-          fullContentHeight: next,
+          fullContentHeight: stackElement ? Math.max(next, stackElement.offsetHeight) : next,
         });
       }
     };
     measure();
-    return observeResize(element, measure);
+    const stopContent = observeResize(element, measure);
+    const stopStack =
+      stackElement && stackElement !== element ? observeResize(stackElement, measure) : null;
+    return () => {
+      stopContent();
+      stopStack?.();
+    };
   }, [
     contentElement,
+    stackElement,
     density,
     measurementKey,
     cardWidth,
@@ -153,18 +164,24 @@ export function ThreadDetailsCard({
   ]);
   const card = (
     <div
+      ref={setStackElement}
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "flex max-h-full flex-col gap-3",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
       style={placement ? { maxHeight: height } : undefined}
-      onContextMenu={onContextMenu}
-      data-thread-details-card
     >
-      <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
-      </ScrollArea>
+      <div
+        className="dropdown-glass isolate contain-paint grid min-h-0 shrink grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl"
+        onContextMenu={onContextMenu}
+        data-thread-details-card
+      >
+        <ScrollArea scrollFade className="min-h-0">
+          <div ref={setContentElement}>{children(density)}</div>
+        </ScrollArea>
+      </div>
+      {belowCard}
     </div>
   );
   return (
