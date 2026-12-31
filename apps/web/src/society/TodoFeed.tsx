@@ -1,7 +1,7 @@
 /**
  * The live feed of one to-do's box: what the working agent said, thought, sent to the person and
- * heard back, newest last. Each line carries a compact relative time so a glance separates fresh
- * activity from stale lines.
+ * heard back, newest last. A quiet vertical thread with per-entry ticks mirrors original
+ * base-layer while staying on T3 Code's theme tokens.
  */
 
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
@@ -13,9 +13,9 @@ import { cn, Spinner } from "./ui";
 
 const KIND_CLASS: Record<FeedEntry["kind"], string> = {
   said: "text-foreground",
-  thought: "italic text-muted-foreground",
+  thought: "text-muted-foreground",
   to_you: "text-foreground",
-  you: "text-secondary-label",
+  you: "text-primary",
   error: "text-destructive",
 };
 
@@ -30,16 +30,35 @@ function FeedTime({ ts }: { readonly ts: string }) {
   const m = useMessages();
   const label = formatCompactRelativeTime(ts, m, Date.parse(`${nowMinute}:00.000Z`));
   if (label.length === 0) return null;
-  return <span className="shrink-0 text-3xs tabular-nums text-muted-foreground">{label}</span>;
+  return <span className="shrink-0 text-3xs tabular-nums text-muted-foreground/75">{label}</span>;
 }
 
-function FeedLine({ entry }: { readonly entry: FeedEntry }) {
+function FeedLine({
+  entry,
+  activeTick,
+}: {
+  readonly entry: FeedEntry;
+  readonly activeTick: boolean;
+}) {
   return (
-    <li className="flex items-start gap-1.5 leading-4">
-      <span className={cn("min-w-0 flex-1 break-words text-3xs", KIND_CLASS[entry.kind])}>
+    <li className="relative flex items-start gap-1.5 ps-2.5 leading-4">
+      <span
+        aria-hidden
+        className={cn(
+          "absolute -start-1 top-1.5 size-1.5 rounded-full",
+          activeTick
+            ? "bg-success"
+            : entry.kind === "error"
+              ? "bg-destructive"
+              : entry.kind === "you"
+                ? "bg-primary"
+                : "bg-muted-foreground/45",
+        )}
+      />
+      <span className={cn("min-w-0 flex-1 break-words text-2xs", KIND_CLASS[entry.kind])}>
         {entry.kind === "you" ? (
           <>
-            <span className="me-1 font-semibold text-foreground">
+            <span className="me-1 font-semibold">
               <T>You</T>
             </span>
             {entry.text}
@@ -67,35 +86,43 @@ function FeedLine({ entry }: { readonly entry: FeedEntry }) {
 
 export interface TodoFeedProps {
   readonly entries: readonly FeedEntry[] | undefined;
+  readonly working?: boolean | undefined;
   readonly loading?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
-export function TodoFeed({ entries, loading = false, className }: TodoFeedProps) {
+export function TodoFeed({ entries, working = false, loading = false, className }: TodoFeedProps) {
   const gt = useGT();
   const list = entries ?? [];
   return (
     <div
       data-todo-feed=""
       className={cn(
-        "flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain pe-0.5",
+        "flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain rounded-lg bg-muted/60 px-2.5 py-2",
         className,
       )}
     >
       {list.length === 0 ? (
         loading ? (
-          <span className="flex items-center gap-1.5 text-3xs text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-2xs text-muted-foreground">
             <Spinner size="xs" tone="muted" />
           </span>
         ) : (
-          <span className="text-3xs text-muted-foreground">
+          <span className="text-2xs text-muted-foreground/80">
             <T>No updates yet</T>
           </span>
         )
       ) : (
-        <ol className="flex flex-col gap-1" aria-label={gt`Live activity`}>
-          {list.map((entry) => (
-            <FeedLine key={entry.id} entry={entry} />
+        <ol
+          className="ms-1 flex flex-col gap-1.5 border-s border-border/75"
+          aria-label={gt`Live activity`}
+        >
+          {list.map((entry, index) => (
+            <FeedLine
+              key={entry.id}
+              entry={entry}
+              activeTick={working && index === list.length - 1}
+            />
           ))}
         </ol>
       )}

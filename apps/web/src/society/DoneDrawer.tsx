@@ -16,6 +16,7 @@ export interface DoneDrawerProps {
   readonly todos: readonly Todo[];
   readonly doneTotal: number;
   readonly projects: readonly SocietyProject[];
+  readonly query?: string | undefined;
   readonly onOpenChange: (open: boolean) => void;
   readonly onReopen: (id: string) => void;
 }
@@ -51,7 +52,7 @@ function DoneRow({
   const by = doneByLabel(todo);
   const prNumber = todo.pr_url ? prNumberOf(todo.pr_url) : null;
   return (
-    <li className="flex flex-col gap-1 rounded-lg border border-border bg-card p-2.5">
+    <li className="flex flex-col gap-1 rounded-lg border border-border bg-background p-2.5">
       <div className="flex items-start gap-2">
         <CheckIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-success-foreground" />
         <span className="min-w-0 flex-1 break-words text-xs font-medium text-foreground">
@@ -72,7 +73,7 @@ function DoneRow({
             href={todo.pr_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="inline-flex items-center gap-0.5 font-medium text-success-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <ExternalLinkIcon aria-hidden className="size-3" />
             {prNumber ?? gt`Pull request`}
@@ -97,10 +98,24 @@ export function DoneDrawer(props: DoneDrawerProps) {
   const gt = useGT();
   if (!props.open) return null;
   const projectNameById = new Map(props.projects.map((p) => [p.t3_project_id, p.name]));
+  const needle = (props.query ?? "").trim().toLowerCase();
+  const visible =
+    needle.length === 0
+      ? props.todos
+      : props.todos.filter((todo) => {
+          const projectName = todo.t3_project_id
+            ? (projectNameById.get(todo.t3_project_id) ?? "")
+            : "";
+          return (
+            todo.title.toLowerCase().includes(needle) ||
+            projectName.toLowerCase().includes(needle) ||
+            (todo.outcome ?? "").toLowerCase().includes(needle)
+          );
+        });
   return (
     <aside
       aria-label={gt`Done`}
-      className="flex h-full w-80 max-w-full shrink-0 flex-col border-s border-border bg-card"
+      className="fixed inset-y-0 end-0 z-40 flex h-full w-80 max-w-full shrink-0 flex-col border-s border-border bg-card shadow-xl md:static md:z-auto md:shadow-none"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <CheckIcon aria-hidden className="size-4 text-success-foreground" />
@@ -120,21 +135,29 @@ export function DoneDrawer(props: DoneDrawerProps) {
           <XIcon aria-hidden />
         </Button>
       </div>
-      {props.todos.length === 0 ? (
+      {visible.length === 0 ? (
         <Empty size="compact">
           <EmptyHeader>
             <EmptyTitle>
-              <T>Nothing finished yet</T>
+              {props.todos.length === 0 ? (
+                <T>Nothing finished yet</T>
+              ) : (
+                <T>No matching finished to-dos</T>
+              )}
             </EmptyTitle>
             <EmptyDescription>
-              <T>Finished to-dos land here so you can reopen them.</T>
+              {props.todos.length === 0 ? (
+                <T>Finished to-dos land here so you can reopen them.</T>
+              ) : (
+                <T>Try clearing your search filter.</T>
+              )}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
         <ScrollArea className="min-h-0 flex-1">
           <ul className="flex flex-col gap-1.5 p-2">
-            {props.todos.map((todo) => (
+            {visible.map((todo) => (
               <DoneRow
                 key={todo.id}
                 todo={todo}
