@@ -9,12 +9,14 @@ import { RefreshCwIcon, SquareIcon } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { secondTick } from "@t3tools/client-runtime/clock";
+import { societyAgentLabel } from "@t3tools/client-runtime/society-agent-label";
 import type { ProcessKind, ProcessStatus, SocietyProcess } from "@t3tools/society/protocol";
 
 import { isElectron } from "../env";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../components/WorkspaceBreadcrumb";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { societyActions, useSocietyRefreshOnMount, useSocietyStore } from "./store";
 import {
@@ -313,6 +315,7 @@ function ProcessRow({
   const busy = stopping || status === "stopping";
   const uptime = formatUptime(process.started_at, nowMs);
   const threadId = process.t3_thread_id;
+  const agentAddress = process.agent_address;
 
   return (
     <li className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4 sm:px-4">
@@ -341,18 +344,23 @@ function ProcessRow({
               {process.project_slug}
             </Badge>
           ) : null}
-          {process.agent_address !== null ? (
-            threadId !== null && environmentId !== null ? (
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId, threadId: threadId as ThreadId }}
-                className="rounded-sm font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              >
-                {process.agent_address}
-              </Link>
-            ) : (
-              <span className="font-mono text-foreground/80">{process.agent_address}</span>
-            )
+          {agentAddress !== null ? (
+            <SharedTooltipTrigger
+              label={agentAddress}
+              render={
+                threadId !== null && environmentId !== null ? (
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={{ environmentId, threadId: threadId as ThreadId }}
+                    className="rounded-sm font-mono text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                ) : (
+                  <span className="font-mono text-foreground/80" />
+                )
+              }
+            >
+              {societyAgentLabel(agentAddress, process.project_slug)}
+            </SharedTooltipTrigger>
           ) : null}
           {process.pid !== null ? (
             <span className="tabular-nums">{gt`PID ${{ pid: process.pid }}`}</span>
