@@ -22,7 +22,10 @@ export function parseFetchRemotes(
     .map((match) => ({ name: match[1]!, url: match[2]! }));
 }
 
-/** gh priority: marked default, upstream/github/origin, sole remote. Null if ambiguous. */
+// Keep the priority identical for same-host and mixed-host checkouts.
+const remoteScore = (name: string) => ["github", "upstream", "origin"].indexOf(name.toLowerCase());
+
+/** Prefer an explicit GitHub default, then origin, upstream, github, or a sole remote. */
 export function selectGitHubBaseRepository(input: {
   readonly remotes: string;
   readonly resolved: string;
@@ -50,14 +53,11 @@ export function selectGitHubBaseRepository(input: {
     const [owner, name, ...rest] = mark[2]!.toLowerCase().split("/");
     return owner && name && rest.length === 0 ? { owner, name } : null;
   }
-  // gh ranks these names case-insensitively; a top-ranked tie has no defined winner.
-  const score = (remoteName: string) =>
-    ["origin", "github", "upstream"].indexOf(remoteName.toLowerCase()) + 1;
   const ranked = [...repositories.entries()].toSorted(
-    ([left], [right]) => score(right) - score(left),
+    ([left], [right]) => remoteScore(right) - remoteScore(left),
   );
   const [top, next] = ranked;
-  return top !== undefined && (next === undefined || score(top[0]) > score(next[0]))
+  return top !== undefined && (next === undefined || remoteScore(top[0]) > remoteScore(next[0]))
     ? top[1]
     : null;
 }
@@ -84,19 +84,13 @@ export function resolveGitHubRepository(input: {
     host,
   });
   if (selected !== null) return { host, locator: { host, ...selected } };
-  // Match gh's host-filtered priority: upstream, github, origin, then the first remote.
-  const rank = (name: string) => ["upstream", "github", "origin"].indexOf(name.toLowerCase());
   const candidates = fetchRemotes
     .filter(
       (remote) =>
         remote.host === host ||
         (remote.host === null && normalizeGitRemoteUrl(remote.url).split("/")[0] === host),
     )
-    .toSorted((left, right) => {
-      const l = rank(left.name);
-      const r = rank(right.name);
-      return (l === -1 ? 99 : l) - (r === -1 ? 99 : r);
-    });
+    .toSorted((left, right) => remoteScore(right.name) - remoteScore(left.name));
   for (const remote of candidates) {
     const [owner, name, ...rest] = normalizeGitRemoteUrl(remote.url).split("/").slice(1);
     if (owner && name && rest.length === 0) return { host, locator: { host, owner, name } };
