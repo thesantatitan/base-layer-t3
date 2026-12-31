@@ -15,6 +15,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ProjectSpecialistsCard } from "../../society/ProjectSpecialistsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -179,6 +180,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
+      belowCard={
+        props.isServerThread && !props.draftId ? (
+          <ProjectSpecialistsCard environmentId={props.environmentId} threadId={props.threadId} />
+        ) : null
+      }
       contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
         .map((item) => item.id)
         .join()}:${showChanges}`}

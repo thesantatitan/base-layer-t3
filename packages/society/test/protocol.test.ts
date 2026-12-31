@@ -16,6 +16,8 @@ import {
   RESERVED_ADDRESSES,
   SLUG_MAX_LENGTH,
   SPECIALIST_OWNERS,
+  deriveProjectSpecialistsView,
+  deriveSpecialistStatus,
   escapeBody,
   feedEntryOf,
   feedText,
@@ -51,7 +53,9 @@ import {
 import type {
   FeedEventInput,
   PrState,
+  ProjectSpecialistsSnapshot,
   SocietyAgent,
+  SocietyProject,
   Todo,
   TodoPhase,
   TurnStatus,
@@ -994,5 +998,308 @@ describe("built-in prompts", () => {
     expect(prompts.project).toContain("`schedule_task`");
     expect(prompts.specialist).toContain("`pull_request_*`");
     expect(prompts.specialist).toContain("Settled drawer");
+  });
+});
+
+describe("deriveProjectSpecialistsView", () => {
+  const fullAgent = (over: Partial<SocietyAgent> & { id: string }): SocietyAgent => ({
+    t3_thread_id: `thr_${over.id}`,
+    address: `base-layer-t3/${over.id}`,
+    kind: "specialist",
+    parent_id: null,
+    t3_project_id: "prj_1",
+    brief: "",
+    notify_owner: true,
+    plan_todo_id: null,
+    title: `Title ${over.id}`,
+    activity: "idle",
+    settled: false,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...over,
+  });
+
+  const makeProject = (over: Partial<SocietyProject> = {}): SocietyProject => ({
+    t3_project_id: "prj_1",
+    slug: "base-layer-t3",
+    name: "Base Layer T3",
+    root_path: "/tmp/base-layer-t3",
+    project_agent_id: "agt_proj",
+    merge_by: "project-agent",
+    project_prompt: null,
+    auto_agent: true,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+    ...over,
+  });
+
+  const makeSnapshot = (
+    over: Partial<ProjectSpecialistsSnapshot> = {},
+  ): ProjectSpecialistsSnapshot => ({
+    agents: [],
+    projects: [makeProject()],
+    todos: [],
+    pendingRequestThreadIds: [],
+    prStates: {},
+    lastTurnStatuses: {},
+    ...over,
+  });
+
+  it("returns null for non-society threads, master, plan chats, standalone specialists, and projects with zero specialists", () => {
+    const master = fullAgent({
+      id: "agt_master",
+      address: "master",
+      kind: "master",
+      t3_project_id: null,
+    });
+    const projectAgent = fullAgent({
+      id: "agt_proj",
+      address: "base-layer-t3",
+      kind: "project",
+      t3_project_id: "prj_1",
+    });
+    const planChat = fullAgent({
+      id: "agt_plan",
+      address: "base-layer-t3/plan-todo",
+      parent_id: "agt_proj",
+      plan_todo_id: "tdo_1",
+    });
+    const standalone = fullAgent({
+      id: "agt_solo",
+      address: "master/solo",
+      parent_id: "agt_master",
+      t3_project_id: null,
+    });
+    const snapshot = makeSnapshot({
+      agents: [master, projectAgent, planChat, standalone],
+    });
+
+    expect(deriveProjectSpecialistsView(null, projectAgent.t3_thread_id)).toBeNull();
+    expect(deriveProjectSpecialistsView(snapshot, null)).toBeNull();
+    expect(deriveProjectSpecialistsView(snapshot, "thr_ordinary")).toBeNull();
+    expect(deriveProjectSpecialistsView(snapshot, master.t3_thread_id)).toBeNull();
+    expect(deriveProjectSpecialistsView(snapshot, planChat.t3_thread_id)).toBeNull();
+    expect(deriveProjectSpecialistsView(snapshot, standalone.t3_thread_id)).toBeNull();
+    // Plan chats do not count as specialists, so the project has zero specialists.
+    expect(deriveProjectSpecialistsView(snapshot, projectAgent.t3_thread_id)).toBeNull();
+  });
+
+  it("filters, orders, and enriches active and settled specialists for a project agent", () => {
+    const projectAgent = fullAgent({
+      id: "agt_proj",
+      address: "base-layer-t3",
+      kind: "project",
+      title: "base-layer-t3",
+      t3_project_id: "prj_1",
+    });
+    const otherProjectAgent = fullAgent({
+      id: "agt_other_proj",
+      address: "other",
+      kind: "project",
+      t3_project_id: "prj_2",
+    });
+    const otherSpecialist = fullAgent({
+      id: "agt_other_spec",
+      address: "other/unrelated",
+      parent_id: "agt_other_proj",
+      t3_project_id: "prj_2",
+    });
+    const planChat = fullAgent({
+      id: "agt_plan",
+      address: "base-layer-t3/plan",
+      parent_id: "agt_proj",
+      plan_todo_id: "tdo_plan",
+    });
+    const idleOlder = fullAgent({
+      id: "agt_idle_old",
+      address: "base-layer-t3/idle-old",
+      parent_id: "agt_proj",
+      title: "Specialist",
+      activity: "idle",
+      updated_at: "2026-01-02T01:00:00.000Z",
+    });
+    const workingNew = fullAgent({
+      id: "agt_working",
+      address: "base-layer-t3/fix-ui",
+      parent_id: "agt_proj",
+      title: "Fix sidebar layout",
+      activity: "working",
+      updated_at: "2026-01-02T02:00:00.000Z",
+    });
+    const waitingDirect = fullAgent({
+      id: "agt_waiting",
+      address: "base-layer-t3/direct-board",
+      // Spawned directly from Board with no parent_id, but same project.
+      parent_id: null,
+      t3_project_id: "prj_1",
+      title: "Specialist",
+      activity: "waiting",
+      updated_at: "2026-01-02T03:00:00.000Z",
+    });
+    const failedTurn = fullAgent({
+      id: "agt_failed",
+      address: "base-layer-t3/broken",
+      parent_id: "agt_proj",
+      activity: "idle",
+      updated_at: "2026-01-02T04:00:00.000Z",
+    });
+    const needsApproval = fullAgent({
+      id: "agt_needs",
+      address: "base-layer-t3/needs-ok",
+      parent_id: "agt_proj",
+      activity: "working",
+      updated_at: "2026-01-02T00:30:00.000Z",
+    });
+    const stoppedAgent = fullAgent({
+      id: "agt_stopped",
+      address: "base-layer-t3/stopped",
+      parent_id: "agt_proj",
+      activity: "idle",
+      updated_at: "2026-01-02T05:00:00.000Z",
+    });
+    const settledOld = fullAgent({
+      id: "agt_settled_old",
+      address: "base-layer-t3/old-done",
+      parent_id: "agt_proj",
+      activity: "settled",
+      settled: true,
+      updated_at: "2026-01-01T10:00:00.000Z",
+    });
+    const settledNew = fullAgent({
+      id: "agt_settled_new",
+      address: "base-layer-t3/new-done",
+      parent_id: "agt_proj",
+      activity: "idle",
+      settled: true,
+      updated_at: "2026-01-03T10:00:00.000Z",
+    });
+
+    const snapshot = makeSnapshot({
+      agents: [
+        projectAgent,
+        otherProjectAgent,
+        otherSpecialist,
+        planChat,
+        idleOlder,
+        workingNew,
+        waitingDirect,
+        failedTurn,
+        needsApproval,
+        stoppedAgent,
+        settledOld,
+        settledNew,
+      ],
+      pendingRequestThreadIds: [needsApproval.t3_thread_id],
+      prStates: {
+        [workingNew.t3_thread_id]: {
+          url: "https://github.com/org/repo/pull/42",
+          state: "open",
+        },
+      },
+      lastTurnStatuses: {
+        [failedTurn.id]: "failed",
+        [stoppedAgent.t3_thread_id]: "interrupted",
+      },
+      todos: [
+        makeTodo({
+          id: "tdo_direct",
+          agent_id: waitingDirect.id,
+          title: "Board task title",
+          state: "active",
+        }),
+        makeTodo({
+          id: "tdo_settled",
+          agent_id: settledNew.id,
+          title: "Finished task",
+          state: "done",
+          pr_url: "https://github.com/org/repo/pull/19",
+        }),
+      ],
+    });
+
+    const view = deriveProjectSpecialistsView(snapshot, projectAgent.t3_thread_id);
+    expect(view).not.toBeNull();
+    expect(view!.viewingRole).toBe("project");
+    expect(view!.projectAgent.id).toBe(projectAgent.id);
+    expect(view!.project?.slug).toBe("base-layer-t3");
+    expect(view!.workingCount).toBe(3); // needs + working + waiting
+    expect(view!.totalCount).toBe(8);
+    expect(view!.active.map((item) => [item.agent.id, item.status])).toEqual([
+      ["agt_needs", "needs"],
+      ["agt_failed", "error"],
+      ["agt_working", "working"],
+      ["agt_waiting", "waiting"],
+      ["agt_stopped", "stopped"],
+      ["agt_idle_old", "idle"],
+    ]);
+    expect(view!.settled.map((item) => item.agent.id)).toEqual([
+      "agt_settled_new",
+      "agt_settled_old",
+    ]);
+
+    const workingItem = view!.active.find((item) => item.agent.id === "agt_working")!;
+    expect(workingItem.displayTitle).toBe("Fix sidebar layout");
+    expect(workingItem.pr).toEqual({
+      url: "https://github.com/org/repo/pull/42",
+      state: "open",
+      label: "#42",
+    });
+
+    // Generic "Specialist" title falls back to linked to-do title, then short slug.
+    const waitingItem = view!.active.find((item) => item.agent.id === "agt_waiting")!;
+    expect(waitingItem.displayTitle).toBe("Board task title");
+    expect(waitingItem.shortAddress).toBe("direct-board");
+
+    const idleItem = view!.active.find((item) => item.agent.id === "agt_idle_old")!;
+    expect(idleItem.displayTitle).toBe("idle-old");
+
+    // Archived PR URL from a done to-do surfaces as merged when no live PR entry exists.
+    expect(view!.settled[0]!.pr).toEqual({
+      url: "https://github.com/org/repo/pull/19",
+      state: "merged",
+      label: "#19",
+    });
+  });
+
+  it("scopes to the owning project agent and marks isCurrent when viewing a specialist thread", () => {
+    const projectAgent = fullAgent({
+      id: "agt_proj",
+      address: "base-layer-t3",
+      kind: "project",
+      t3_project_id: "prj_1",
+    });
+    const first = fullAgent({
+      id: "agt_one",
+      address: "base-layer-t3/one",
+      parent_id: "agt_proj",
+      activity: "working",
+    });
+    const second = fullAgent({
+      id: "agt_two",
+      address: "base-layer-t3/two",
+      parent_id: null,
+      t3_project_id: "prj_1",
+      activity: "idle",
+    });
+    const snapshot = makeSnapshot({ agents: [projectAgent, first, second] });
+
+    const view = deriveProjectSpecialistsView(snapshot, second.t3_thread_id);
+    expect(view).not.toBeNull();
+    expect(view!.viewingRole).toBe("specialist");
+    expect(view!.projectAgent.id).toBe(projectAgent.id);
+    expect(view!.active.map((item) => [item.agent.id, item.isCurrent])).toEqual([
+      ["agt_one", false],
+      ["agt_two", true],
+    ]);
+  });
+
+  it("treats pending requests keyed by agent id as needs", () => {
+    const agent = fullAgent({ id: "agt_x", activity: "idle" });
+    expect(
+      deriveSpecialistStatus(agent, {
+        pendingSet: new Set(["agt_x"]),
+        lastTurnStatuses: {},
+      }),
+    ).toBe("needs");
   });
 });

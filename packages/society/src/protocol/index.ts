@@ -15,3 +15,4 @@ export * from "./models.ts";
 export * from "./processes.ts";
 export * from "./mcpSchemas.ts";
 export * from "./api.ts";
+export * from "./specialists.ts";

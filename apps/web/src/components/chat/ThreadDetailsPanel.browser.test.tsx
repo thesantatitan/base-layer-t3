@@ -8,6 +8,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
+import type { SocietyStateSnapshot } from "@t3tools/society/protocol";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -28,8 +29,26 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  societySnapshot: null as SocietyStateSnapshot | null,
+  navigate: vi.fn(),
   commitHook: Promise.withResolvers<{ createdBranch?: string }>(),
 }));
+
+vi.mock(import("@tanstack/react-router"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useNavigate: (() => state.navigate) as never,
+  };
+});
+
+vi.mock(import("~/society/store"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useSocietyState: () => state.societySnapshot,
+  };
+});
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
 const t3File = vi.hoisted(() => ({
@@ -244,7 +263,10 @@ function setup(input: {
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
   workingTree?: { insertions: number; deletions: number; files?: readonly string[] };
   draftId?: DraftId;
+  societySnapshot?: SocietyStateSnapshot | null;
 }) {
+  state.societySnapshot = input.societySnapshot ?? null;
+  state.navigate.mockReset();
   state.configLoaded = input.configLoaded ?? true;
   if (state.configAtom === null) {
     state.configAtom = Atom.make<unknown>(undefined);
@@ -578,4 +600,121 @@ it("gives screen readers the context row's details in its name, on an element wi
   // NVDA browse mode ignores the name of an element without a role.
   await expect.element(row).toHaveAttribute("role");
   await expect.element(row).toHaveAccessibleName(/cached.*output.*compact/i);
+});
+
+it("renders project specialists in a card below the workspace details card and navigates on click", async () => {
+  const now = "2026-12-24T00:00:00.000Z";
+  const snapshot: SocietyStateSnapshot = {
+    master: null,
+    projects: [
+      {
+        t3_project_id: "project",
+        slug: "base-layer-t3",
+        name: "Base Layer T3",
+        root_path: "/work/repo",
+        project_agent_id: "agt_project",
+        merge_by: "project-agent",
+        project_prompt: null,
+        auto_agent: true,
+        created_at: now,
+        updated_at: now,
+      },
+    ],
+    agents: [
+      {
+        id: "agt_project",
+        t3_thread_id: "thread",
+        address: "base-layer-t3",
+        kind: "project",
+        parent_id: null,
+        t3_project_id: "project",
+        brief: "",
+        notify_owner: false,
+        plan_todo_id: null,
+        title: "base-layer-t3",
+        activity: "idle",
+        settled: false,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "agt_working",
+        t3_thread_id: "thread-spec-working",
+        address: "base-layer-t3/fix-panel",
+        kind: "specialist",
+        parent_id: "agt_project",
+        t3_project_id: "project",
+        brief: "",
+        notify_owner: true,
+        plan_todo_id: null,
+        title: "Fix right panel",
+        activity: "working",
+        settled: false,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: "agt_settled",
+        t3_thread_id: "thread-spec-settled",
+        address: "base-layer-t3/old-cleanup",
+        kind: "specialist",
+        parent_id: "agt_project",
+        t3_project_id: "project",
+        brief: "",
+        notify_owner: true,
+        plan_todo_id: null,
+        title: "Old cleanup",
+        activity: "settled",
+        settled: true,
+        created_at: now,
+        updated_at: now,
+      },
+    ],
+    notifications: [],
+    todos: [],
+    doneTotal: 0,
+    heldMessages: [],
+    processes: [],
+    prompts: [],
+    roleModels: { master: null, project: null, specialist: null, plan: null },
+    defaultModel: null,
+    availableModels: [],
+    pendingRequestThreadIds: [],
+    prStates: {
+      "thread-spec-working": { url: "https://github.com/org/repo/pull/42", state: "open" },
+    },
+    lastTurnStatuses: {},
+  };
+
+  using fixture = setup({
+    workspaceRoot: "/work/repo",
+    folder: "/work/repo",
+    societySnapshot: snapshot,
+  });
+
+  await using _screen = await render(<Panel fixture={fixture} />);
+
+  const detailsCard = document.querySelector<HTMLElement>("[data-thread-details-card]");
+  const specialistsCard = document.querySelector<HTMLElement>("[data-project-specialists-card]");
+  expect(detailsCard).not.toBeNull();
+  expect(specialistsCard).not.toBeNull();
+  expect(specialistsCard!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    detailsCard!.getBoundingClientRect().bottom,
+  );
+
+  await expect.element(page.getByText("Specialists · 1 active")).toBeVisible();
+  await expect.element(page.getByText("1/2", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Fix right panel")).toBeVisible();
+  await expect.element(page.getByText("#42")).toBeVisible();
+  // Settled specialists start collapsed when active specialists exist.
+  await expect.element(page.getByText("Old cleanup")).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: /Settled specialists/ }).click();
+  await expect.element(page.getByText("Old cleanup")).toBeVisible();
+
+  await page.getByRole("button", { name: /^Fix right panel/ }).click();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: expect.objectContaining({ threadId: "thread-spec-working" }),
+  });
 });
